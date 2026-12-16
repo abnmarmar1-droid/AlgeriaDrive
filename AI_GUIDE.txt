@@ -1,0 +1,110 @@
+=====================================================================
+ ALGERIA DRIVE - GUIDE FOR AN AI ASSISTANT (read this first)
+=====================================================================
+Project: open-world driving game covering all of Algeria, for Android.
+Engine : Godot 4.3 (GDScript), renderer "GL Compatibility" (mid-range phones).
+Root   : the folder containing project.godot. Everything is built in CODE;
+         the .tscn scenes only attach a script. Almost no binary assets.
+
+---------------------------------------------------------------------
+1. WHERE EVERYTHING IS  (all paths relative to project root)
+---------------------------------------------------------------------
+project.godot             settings, autoload Global, landscape, GL Compatibility
+export_presets.cfg        Android export preset (package com.algeriadrive.game)
+.github/workflows/build-apk.yml   CI: builds the APK (artifact "AlgeriaDrive-apk")
+scenes/main_menu.tscn     -> scripts/main_menu.gd   (car/colour/city/quality picker)
+scenes/game.tscn          -> scripts/game.gd        (gameplay scene assembler)
+
+scripts/global.gd         autoload "Global": settings (user://settings.cfg), Arabic font/theme
+scripts/geo.gd            MAP DATA: projection, border polygon, CITIES, ROADS, scale
+scripts/terrain_gen.gd    heights, colours, road flattening, coast/sea, cities plateau
+scripts/world.gd          chunk streaming (128 m chunks), roads, buildings, trees, collision
+scripts/mesher.gd         small flat-shaded mesh builder (boxes/cones/quads)
+scripts/car_db.gd         CAR LIST + constants (FRONT_SIGN, STEER_SIGN, paints)
+scripts/car_body.gd       procedural car mesh + DEFORMATION (dents), wheel visuals
+scripts/car.gd            VehicleBody3D: driving, damage, debris, sparks, smoke, sound
+scripts/audio_gen.gd      procedurally generated engine/crash sounds (no audio files)
+scripts/camera_rig.gd     chase / far / hood camera + crash shake
+scripts/touch_controls.gd on-screen multi-touch buttons, keyboard, tilt steering
+scripts/hud.gd            speed, damage bar, nearest city, coordinates, toasts
+scripts/map_view.gd       full-screen map, tap a city = fast travel
+tools/sim_test.gd         headless physics test (drive dir, steering, braking, crash)
+tools/world_test.gd       headless world streaming test
+assets/fonts/NotoSansArabic-Regular.ttf   UI font (OFL licence)
+
+---------------------------------------------------------------------
+2. COMMON MODIFICATIONS - exact places
+---------------------------------------------------------------------
+ADD / EDIT A CAR      scripts/car_db.gd  -> append a dictionary to CARS.
+                      Keys: id,name,ar,L,W,low_h,clear,wr,wb,cab0,cab1,cab_h,roof_f,roof_b,
+                      hood,trunk,bed(0/1 pickup),mass,power,top(km/h),drive(fwd/rwd/awd),stiff.
+                      cab0/cab1 = cabin start/end as fraction of length from the front.
+                      The menu and game pick it up automatically.
+USE A REAL 3D MODEL   Replace the CarBody child in scripts/car.gd (setup(): body_vis) with a
+                      MeshInstance3D loaded from a .glb in assets/cars/. Keep wheels as
+                      VehicleWheel3D children. Dents then need your own mesh: CarBody.apply_dent()
+                      works on any non-indexed triangle list (rest[], disp[], dmg[], kinds[]).
+CAR HANDLING          scripts/car.gd: power multiplier (power = spec.power * 2.4), brake forces
+                      (45.0), drag (0.13), downforce, wheel_friction_slip (4.5; handbrake 2.2),
+                      suspension values in the wheel loop, steering range in _physics_process.
+CRASH REALISM         scripts/car.gd: _integrate_forces() detects impacts from velocity change;
+                      _apply_impact() -> CarBody.apply_dent(). Tune in car_body.gd apply_dent():
+                      depth = sev*0.035, radius = 0.6+sev*0.08, max displacement 0.75 m.
+                      Debris: Car._debris(); sparks: Car._spark(); smoke: _smoke in setup().
+MAP SCALE             Geo.KM_TO_M (default 10 => 1 real km = 10 game metres, i.e. 1:100).
+                      Set 100 for 1:10 scale (huge, needs origin shifting for float precision).
+CITIES / ROADS        scripts/geo.gd: CITIES = [id, arabic, french, lon, lat, size 1..3];
+                      ROADS = pairs of city ids (straight segments, flattened into the terrain).
+                      Real road geometry: convert OSM/GeoJSON to lon/lat polylines and add
+                      intermediate "waypoint" entries to CITIES (size 1) or extend ROADS handling.
+BORDER / COASTLINE    Geo.COAST (west->east) and Geo.BORDER (clockwise). Approximate!
+                      Replace with accurate data if needed. Polygon must stay simple (no self-crossing).
+TERRAIN LOOK          terrain_gen.gd: base_h2 (broad relief), detail_amp (mountains per region),
+                      dune_amp (ergs), color_at (biome colours by latitude).
+REAL ELEVATION DATA   Replace TerrainGen._raw() with a heightmap lookup (e.g. SRTM raster in an
+                      Image, sample by lon/lat). Keep base_h() smooth: roads follow it.
+VIEW DISTANCE/QUALITY World.set_quality(): view radius in chunks [3,4,5]; fog density in game.gd.
+                      Shadows only at quality 2 (game.gd _make_environment).
+ADD TRAFFIC / AI      not implemented. Suggest a Node3D spawner in game.gd that follows
+                      Geo.road_segs with simple VehicleBody3D or kinematic cars.
+TOUCH LAYOUT          touch_controls.gd _layout() (rectangles) and _draw().
+HUD TEXT              hud.gd. Strings are Arabic; Global.font has Latin fallback.
+FAST TRAVEL / SPAWN   game.gd _spawn(city_index).
+
+---------------------------------------------------------------------
+3. CONVENTIONS & GOTCHAS
+---------------------------------------------------------------------
+* World axes: +X east, +Z south (north = -Z). lon/lat <-> world via Geo.ll_to_world / world_to_ll.
+* VehicleBody3D drives toward +Z when engine_force > 0 (verified). CarDB.FRONT_SIGN = +1 means the
+  car's FRONT is at local +Z. STEER_SIGN = -1 makes steer_in > 0 turn right. Re-run
+  tools/sim_test.gd if you change anything related.
+* Godot front faces are CLOCKWISE. Mesher.tri()/quad() fix winding from an outward normal.
+* Terrain chunk: 16x16 cells of 8 m. Collision is trimesh (ConcavePolygonShape3D), added only for
+  chunks within col_r (2) of the player. Buildings add BoxShape3D to the same body.
+* Layers: world=1, car=2, debris=4. Car mask = 1.
+* Do not call physics-related add_child() inside _integrate_forces; impacts are buffered
+  and applied in _physics_process (see Car._acc_*).
+* Autoload "Global" is not available when running with `-s script.gd`; use get_node_or_null.
+* The headless renderer prints 'mesh_get_surface_count ... m is null' - harmless.
+* Arabic text relies on Global.font (Noto Sans Arabic + built-in Latin fallback).
+
+---------------------------------------------------------------------
+4. BUILD / RUN
+---------------------------------------------------------------------
+Editor:  open project.godot in Godot 4.3 -> F5.
+Desktop controls: arrows/WASD drive, Space handbrake, C camera, R reset, M map, Esc pause.
+APK via GitHub: push the project to a repo; Actions -> "Build Android APK" -> download artifact.
+   (workflow uses docker image barichello/godot-ci:4.3, debug keystore generated on the fly)
+Manual APK: Godot editor -> Project > Install Android Build Template NOT needed (gradle off);
+   Editor Settings > Export > Android: set SDK + debug keystore; Project > Export > Android > Export.
+Tests:   godot --headless --fixed-fps 60 --path . -s tools/sim_test.gd [-- car=3]
+         godot --headless --fixed-fps 60 --path . -s tools/world_test.gd
+
+---------------------------------------------------------------------
+5. KNOWN LIMITATIONS / IDEAS
+---------------------------------------------------------------------
+* Cars are procedural low-poly shapes (recognisable proportions, not licensed models).
+* Terrain is procedural, not real DEM data. Cities are generic building blocks, roads are straight.
+* The APK could not be built or run on a device in the authoring environment; physics, world
+  streaming and crash deformation were verified headless only. Tune on a real phone.
+* No AI traffic, no day/night, no save of damage between sessions.
